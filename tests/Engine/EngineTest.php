@@ -290,6 +290,8 @@ final class EngineTest extends TestCase
     {
         yield 'deterministic failure' => [[true], TargetStatus::Failed, 5];
         yield 'fails once only' => [[true, false], TargetStatus::Flaky, 0];
+        yield 'only shrink replay passes' => [[true, false, true], TargetStatus::Flaky, 5];
+        yield 'shrink replay reproduces but reruns do not' => [[true, true, false], TargetStatus::Flaky, 0];
     }
 
     /**

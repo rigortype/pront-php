@@ -96,6 +96,12 @@ final class BinProntTest extends TestCase
             1,
             ['FLAKY A::m (fresh trial ', '  Counterexample (1 evaluation; not shrunk: replaying the failing input did not reproduce the failure', 'not reproducible (flaky), still counted as a counterexample.', '0 passed, 0 failed, 1 flaky'],
         ];
+        yield 'flaky even when all later reruns reproduce' => [
+            'private static int $n = 0; #[Verify] public static function m(): void { if (++self::$n !== 2) { throw new \Error("failure"); } }',
+            [],
+            1,
+            ['FLAKY A::m (fresh trial 1 failed', 'not shrunk: replaying the failing input did not reproduce the failure', 'Re-run 5 times: reproduced 5 times; not reproducible (flaky), still counted as a counterexample.', '0 passed, 0 failed, 1 flaky'],
+        ];
         yield 'the receiver, an enum, a string, a float and a bool are shown as drawn' => [
             'public function __construct(public int $base, public ?string $label) {} #[Verify] public function m(Suit $s, string $t, float $f, bool $b): int { return "x"; }',
             [],
