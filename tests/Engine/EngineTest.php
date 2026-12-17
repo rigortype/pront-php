@@ -7,6 +7,7 @@ namespace Pront\Tests\Engine;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Pront\ChoiceBuffer\ChoiceBuffer;
+use Pront\ChoiceBuffer\DrawKind;
 use Pront\ChoiceBuffer\InvalidChoice;
 use Pront\ChoiceBuffer\Prng;
 use Pront\Discovery\DiscoveryResult;
@@ -87,6 +88,83 @@ final class EngineTest extends TestCase
         self::assertSame([], $open, 'every attempt ended');
 
         return $counts;
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function ratioTypes(): iterable
+    {
+        yield 'int' => ['int', ''];
+        yield 'bool' => ['bool', ''];
+        yield 'float' => ['float', ''];
+        yield 'string' => ['string', ''];
+        yield 'list with nested ints' => ['array', '/** @param list<int> $x */'];
+        yield 'array with nested values' => ['array', '/** @param array<int, bool> $x */'];
+    }
+
+    #[DataProvider('ratioTypes')]
+    public function testEachTargetUsesItsOwnEdgeRatio(string $type, string $doc): void
+    {
+        [, $discovery] = $this->engine(['src/A.php' => Harness::php(
+            "final class A { {$doc} #[Verify(edgeRatio: 0.0)] public static function uniform({$type} \$x): void {} "
+            . "{$doc} #[Verify(edgeRatio: 1.0)] public static function edges({$type} \$x): void {} }",
+        )]);
+        self::assertCount(2, $discovery->targets);
+        foreach ($discovery->targets as $target) {
+            $edge = $target->method->getName() === 'edges';
+            for ($k = 1; $k <= 20; $k++) {
+                $buffer = ChoiceBuffer::fresh(Prng::forTrial(42, $k));
+                $target->arguments->generate($buffer);
+                $checked = 0;
+                foreach ($buffer->consumed() as $draw) {
+                    if ($draw->kind === DrawKind::Selector) {
+                        self::assertSame($edge, $draw->slots[0] !== 0);
+                        $checked++;
+                    } elseif ($draw->kind === DrawKind::Float) {
+                        self::assertSame($edge, $draw->slots[0] === 2);
+                        $checked++;
+                    }
+                }
+                self::assertGreaterThan(0, $checked);
+            }
+        }
+    }
+
+    public function testReceiverConstructorUsesTheTargetEdgeRatio(): void
+    {
+        [, $discovery] = $this->engine(['src/A.php' => Harness::php(
+            'final class A { public function __construct(int $x) {} #[Verify(edgeRatio: 0.0)] public function uniform(): void {} #[Verify(edgeRatio: 1.0)] public function edges(): void {} }',
+        )]);
+        foreach ($discovery->targets as $target) {
+            $buffer = ChoiceBuffer::fresh(Prng::forTrial(42, 1));
+            $target->receiver->generate($buffer);
+            self::assertSame($target->method->getName() === 'edges', $buffer->consumed()[0]->slots[0] !== 0);
+        }
+    }
+
+    public function testFreshAndRecordedReplayUseTheTargetRatioAsSpecified(): void
+    {
+        $inputs = [];
+        $property = static function (Target $target, Input $input) use (&$inputs): Outcome {
+            $inputs[] = $input->arguments['x'];
+
+            return Outcome::passed();
+        };
+        [$engine, $discovery] = $this->engine(['src/A.php' => Harness::php(
+            'final class A { #[Verify(iterations: 1, seed: 42, edgeRatio: 0.0)] public static function uniform(int $x): void {} #[Verify(iterations: 1, seed: 42, edgeRatio: 1.0)] public static function edges(int $x): void {} }',
+        )], $property);
+        $engine->run($discovery, 42);
+        foreach ($discovery->targets as $target) {
+            $engine->replay(new ReplayToken($target->name(), 42, 1, null), $discovery);
+        }
+        self::assertSame($inputs[0], $inputs[2]);
+        self::assertSame($inputs[1], $inputs[3]);
+
+        $uniform = array_values(array_filter($discovery->targets, static fn(Target $t): bool => $t->method->getName() === 'uniform'))[0];
+        $edges = array_values(array_filter($discovery->targets, static fn(Target $t): bool => $t->method->getName() === 'edges'))[0];
+        $buffer = ChoiceBuffer::fresh(Prng::forTrial(42, 1));
+        $original = $uniform->arguments->generate($buffer)['x'];
+        $engine->replay(new ReplayToken($edges->name(), 42, 1, $buffer->consumed()), $discovery);
+        self::assertSame($original, end($inputs), 'recorded draws are replayed regardless of edge ratio');
     }
 
     public function testEveryIterationPassesAndEachFreshTrialIsOneAttempt(): void

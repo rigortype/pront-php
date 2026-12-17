@@ -390,12 +390,13 @@ final class Discovery
             }
         }
 
+        $generators = $this->generators->withEdgeRatio($verify?->edgeRatio ?? \Pront\Generator\Defaults::EDGE_RATIO);
         $signature = $this->resolver->resolve($method);
         $errors->addAll($signature->errors);
         $arguments = null;
         if ($signature->errors === []) {
             try {
-                $arguments = $this->generators->forSignature($signature);
+                $arguments = $generators->forSignature($signature);
             } catch (UngeneratableType $e) {
                 $errors->add($subject, $e->getMessage());
             }
@@ -404,7 +405,7 @@ final class Discovery
         $receiver = null;
         if (!$method->isStatic()) {
             try {
-                $receiver = $this->generators->forReceiver($class, $this->resolver);
+                $receiver = $generators->forReceiver($class, $this->resolver);
             } catch (UngeneratableType $e) {
                 $errors->add($subject, "the receiver cannot be built until Stage 2: {$e->getMessage()}");
             }

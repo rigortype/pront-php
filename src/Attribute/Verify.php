@@ -20,9 +20,13 @@ final readonly class Verify
     public function __construct(
         public int $iterations = Defaults::ITERATIONS,
         public ?int $seed = null,
+        public float $edgeRatio = Defaults::EDGE_RATIO,
     ) {
         if ($iterations < 1) {
             throw new \InvalidArgumentException("iterations must be at least 1, {$iterations} given");
+        }
+        if (!is_finite($edgeRatio) || $edgeRatio < 0.0 || $edgeRatio > 1.0) {
+            throw new \InvalidArgumentException('edgeRatio must be finite and within [0, 1]');
         }
     }
 }

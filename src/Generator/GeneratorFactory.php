@@ -35,6 +35,11 @@ final readonly class GeneratorFactory
         }
     }
 
+    public function withEdgeRatio(float $edgeRatio): self
+    {
+        return new self($edgeRatio);
+    }
+
     /**
      * @throws UngeneratableType
      */

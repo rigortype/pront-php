@@ -15,6 +15,9 @@ return new Pront\Config\Config(paths: ['src'], exclude: ['tests']);
 
 Run `vendor/bin/pront`. Options:
 
+Each `#[Verify]` target can set `edgeRatio` between 0 and 1, inclusive, to control the chance of
+drawing an edge value (default 0.1), for example `#[Verify(edgeRatio: 0.25)]`.
+
 | Option | Effect |
 | --- | --- |
 | `--config <file>` | the configuration file (default: `pront.php` in the current directory) |
@@ -47,6 +50,9 @@ verified, an unverifiable trial, and a pass on an input that no longer matches t
 
 A replay reproduces Pront's inputs of one attempt, not static or global state that earlier trials
 left behind, so a replay that passes does not prove the bug is gone.
+
+A fresh-trial replay token without a recorded buffer assumes the target's `edgeRatio` has not
+changed since the original run.
 
 ### Limits
 

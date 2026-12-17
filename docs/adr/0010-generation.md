@@ -78,8 +78,7 @@ mixed with uniform random values by default, inside the generators.
   are options of `#[Verify]` (`#[Verify(iterations: 200, edgeRatio: 0.25)]`)
   only; the CLI has no option for either, so replay tokens never carry a
   run-wide ratio, and a token without a buffer regenerates its input with the
-  ratio the target's `#[Verify]` has at replay time. Stage 1 as merged has
-  `iterations` but not yet `edgeRatio` (always 10%); it follows in #37. A
+  ratio the target's `#[Verify]` has at replay time. A
   CLI option for the ratio or iterations was rejected: a run-wide ratio
   changes what a buffer-less replay token regenerates unless the token carries
   it, and the contract belongs on the target.
