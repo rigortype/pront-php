@@ -310,11 +310,15 @@ final class Application
     {
         $tally->discovered($discovery);
         $this->section('Pre-run errors', array_map(strval(...), $discovery->errors));
-        $this->section('Unverified until Stage 3 (ADR-0012)', array_map(
-            static fn(string $class, string $verified): string => "{$class} extends {$verified}",
-            array_keys($discovery->unverifiedUntilStage3),
-            $discovery->unverifiedUntilStage3,
-        ));
+        $unverified = [];
+        foreach ($discovery->unverifiedUntilStage3 as $class => $verified) {
+            $unverified[$class] = "{$class} extends {$verified}";
+        }
+        foreach ($discovery->unresolvedAncestors as $class => $ancestor) {
+            $unverified[$class] = "{$class}: ancestor {$ancestor} is outside paths and could not be autoloaded";
+        }
+        ksort($unverified, SORT_STRING);
+        $this->section('Unverified until Stage 3 (ADR-0012)', array_values($unverified));
         $conflicts = [];
         foreach ($discovery->targets as $target) {
             array_push($conflicts, ...$target->reservedNameConflicts);

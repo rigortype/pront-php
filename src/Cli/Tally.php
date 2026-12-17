@@ -51,7 +51,7 @@ final class Tally
     {
         $this->discovered = count($discovery->targets);
         $this->preRunErrors = count($discovery->errors);
-        $this->unverified = count($discovery->unverifiedUntilStage3);
+        $this->unverified = count($discovery->unverifiedUntilStage3) + count($discovery->unresolvedAncestors);
         $this->uncheckedFragments = count(Oracle::uncheckedFragments($discovery->targets));
         $this->conflicts = 0;
         foreach ($discovery->targets as $target) {

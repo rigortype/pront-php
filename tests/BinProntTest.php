@@ -190,6 +190,25 @@ final class BinProntTest extends TestCase
         self::assertStringContainsString('PASS A::m', $project->relative($stdout));
     }
 
+    public function testMissingAncestorIsListedAndStrictFailsWhileOtherTargetsRun(): void
+    {
+        $project = new Project([
+            'pront.php' => self::CONFIG,
+            'src/A.php' => self::php('#[Verify] public static function m(): void {}'),
+            'src/Sub.php' => '<?php namespace {NS}; class Sub extends Missing {}',
+        ]);
+
+        foreach ([[[], 0], [['--strict'], 2]] as [$arguments, $expectedExit]) {
+            [$code, $stdout, $stderr] = self::pront($project, $arguments);
+            $stdout = $project->relative($stdout);
+            self::assertSame($expectedExit, $code, $stdout);
+            self::assertSame('', $stderr);
+            self::assertStringContainsString('Sub: ancestor Missing is outside paths and could not be autoloaded', $stdout);
+            self::assertStringContainsString('PASS A::m', $stdout);
+            self::assertStringContainsString('1 unverified until Stage 3', $stdout);
+        }
+    }
+
     public function testStrictDoesNotFailOnUncheckedExceptions(): void
     {
         $project = self::project('#[Verify(iterations: 3)] public static function m(): int { throw new \RuntimeException("no"); }');
