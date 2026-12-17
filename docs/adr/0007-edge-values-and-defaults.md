@@ -55,8 +55,9 @@ indicators), `か` + `U+3099` differs byte-wise from `が`, and `"\xff"` is not 
   int>>>` measured about 305 discards per 100 accepted values). The rule holds for every key type with
   a `string` member: a string key PHP would convert is kept as its int key only when the key type
   admits that int (`array<int|string, V>`), and is otherwise never drawn (`array<string, V>`, and
-  `array<int<0, 5>|string, V>` for `'7'`). Stage 1 as merged still rejects such keys; the key draw
-  follows in #35. A repeated key overwrites, so an array may be shorter than its drawn length.
+  `array<int<0, 5>|string, V>` for `'7'`). Such a string is mapped to a non-converting key by replacing
+  its first character with `a`; non-converting strings remain unchanged. A repeated key overwrites,
+  so an array may be shorter than its drawn length.
 
 ### 2. Provisional defaults (review point: after Stage 1 runs on real code)
 - `iterations`: 100. Edge-value ratio: 10%; for floats it is the probability of `kind` 2 (ADR-0002

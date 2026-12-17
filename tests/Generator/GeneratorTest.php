@@ -10,6 +10,8 @@ use Pront\ChoiceBuffer\ChoiceBuffer;
 use Pront\ChoiceBuffer\DrawKind;
 use Pront\ChoiceBuffer\InvalidChoice;
 use Pront\ChoiceBuffer\Prng;
+use Pront\Generator\ArrayGenerator;
+use Pront\Generator\ConstantGenerator;
 use Pront\Generator\EdgeValues;
 use Pront\Generator\GeneratorFactory;
 use Pront\Generator\Rejected;
@@ -93,8 +95,7 @@ final class GeneratorTest extends TestCase
     }
 
     /**
-     * Every generated value is in the type; a rejection is allowed only where the type has a
-     * rejection rule (a string array key PHP turns into an int).
+     * Every generated value is in the type, and no Stage 1 key type rejects an input.
      */
     #[DataProvider('typesAndRatios')]
     public function testValuesAlwaysSatisfyTheType(Type $type, float $ratio): void
@@ -113,9 +114,7 @@ final class GeneratorTest extends TestCase
                 sprintf('trial %d: %s is not in %s', $k, var_export($value, true), $type->describe()),
             );
         }
-        if (!str_starts_with($type->describe(), 'array<string,')) {
-            self::assertSame(0, $rejected, 'no rejection rule applies to ' . $type->describe());
-        }
+        self::assertSame(0, $rejected, 'no rejection rule applies to ' . $type->describe());
     }
 
     /**
@@ -312,7 +311,7 @@ final class GeneratorTest extends TestCase
 
     /**
      * ADR-0007 section 1 / ADR-0014 section 3: a string key never becomes an int key. The edge `"0"`
-     * is not offered, and a uniform key such as `"5"` is rejected unless the key type admits 5.
+     * is not offered, and a uniform key such as `"5"` is mapped unless the key type admits 5.
      */
     public function testStringArrayKeys(): void
     {
@@ -320,12 +319,7 @@ final class GeneratorTest extends TestCase
         // length 1 (uniform), key: selector uniform, length 1, '5' (position 57); value 0.
         $fiveKeyTail = [[0], [1], [57]];
         $fiveKey = [[0], [1], ...$fiveKeyTail];
-        try {
-            $stringKeys->generate(ChoiceBuffer::replay($fiveKey));
-            self::fail('a key PHP turns into an int was accepted');
-        } catch (Rejected $rejected) {
-            self::assertStringContainsString("'5'", $rejected->getMessage());
-        }
+        self::assertSame(['a' => 0], $stringKeys->generate(ChoiceBuffer::replay($fiveKey)));
         self::assertSame(['05' => 0], $stringKeys->generate(ChoiceBuffer::replay([[0], [1], [0], [2], [52], [57]])));
 
         $keyEdges = EdgeValues::strings(false, true);
@@ -340,11 +334,14 @@ final class GeneratorTest extends TestCase
         $mixed = (new GeneratorFactory())->forType(new ArrayType(UnionType::of(new IntType(), new StringType()), new BoolType()));
         self::assertSame([5 => false], $mixed->generate(ChoiceBuffer::replay([[0], [1], [1], ...$fiveKeyTail])));
         $narrow = (new GeneratorFactory())->forType(new ArrayType(UnionType::of(new IntType(0, 3), new StringType()), new BoolType()));
-        $this->expectException(Rejected::class);
-        $narrow->generate(ChoiceBuffer::replay([[0], [1], [1], ...$fiveKeyTail]));
+        self::assertSame(['a' => false], $narrow->generate(ChoiceBuffer::replay([[0], [1], [1], ...$fiveKeyTail])));
+        self::assertSame([3 => false], $narrow->generate(ChoiceBuffer::replay([[0], [1], [1], [0], [1], [55]])));
+
+        $nonempty = (new GeneratorFactory())->forType(new ArrayType(new StringType(true), new IntType()));
+        self::assertSame(['a' => 0], $nonempty->generate(ChoiceBuffer::replay([[0], [1]])));
     }
 
-    public function testArrayKeyRejectionRateStaysSmall(): void
+    public function testStringArrayKeysNeverCauseRejection(): void
     {
         $generator = (new GeneratorFactory())->forType(new ArrayType(new StringType(), new IntType()));
         $rejected = 0;
@@ -358,8 +355,48 @@ final class GeneratorTest extends TestCase
                 $rejected++;
             }
         }
-        self::assertGreaterThan(0, $rejected, 'canonical int string keys do occur and are rejected');
-        self::assertLessThan(200, $rejected);
+        self::assertSame(0, $rejected);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function arrayKeyBoundaries(): iterable
+    {
+        yield 'zero' => ['0', 'a'];
+        yield 'positive' => ['123', 'a23'];
+        yield 'negative' => ['-5', 'a5'];
+        yield 'maximum integer' => [(string) PHP_INT_MAX, 'a' . substr((string) PHP_INT_MAX, 1)];
+        yield 'minimum integer' => [(string) PHP_INT_MIN, 'a' . substr((string) PHP_INT_MIN, 1)];
+        yield 'above integer range' => [(string) PHP_INT_MAX . '0', (string) PHP_INT_MAX . '0'];
+        yield 'negative zero' => ['-0', '-0'];
+        yield 'leading zero' => ['05', '05'];
+        yield 'plus sign' => ['+5', '+5'];
+        yield 'decimal' => ['1.5', '1.5'];
+        yield 'empty' => ['', ''];
+        yield 'unicode' => ['日5', '日5'];
+        yield 'invalid UTF-8' => ["\xFF", "\xFF"];
+    }
+
+    #[DataProvider('arrayKeyBoundaries')]
+    public function testStringKeyMappingPreservesLengthAndAlreadySafeKeys(string $input, string $expected): void
+    {
+        $generator = new ArrayGenerator(new ConstantGenerator($input), static fn(int $key): bool => false, new ConstantGenerator(0), 0.0);
+        $array = $generator->generate(ChoiceBuffer::replay([[0], [1]]));
+        self::assertSame($expected, array_key_first($array));
+        self::assertSame(strlen($input), strlen($expected));
+    }
+
+    public function testNestedStringKeyArraysDoNotAccumulateDiscards(): void
+    {
+        $nested = new ListType(new ListType(new ArrayType(new StringType(), new IntType())));
+        foreach ([$nested, new ArrayShapeType(['a' => $nested, 'b' => $nested])] as $type) {
+            $generator = (new GeneratorFactory())->forType($type);
+            for ($k = 0; $k < 100; $k++) {
+                $buffer = ChoiceBuffer::fresh(Prng::forTrial(7, $k));
+                $value = $generator->generate($buffer);
+                self::assertTrue(Membership::holds($type, $value));
+                self::assertSame($value, $generator->generate(ChoiceBuffer::repairing($buffer->consumed())));
+            }
+        }
     }
 
     /**

@@ -11,9 +11,9 @@ use Pront\ChoiceBuffer\ChoiceBuffer;
  * its value. A key that repeats an earlier one overwrites it, as an assignment does, so the array
  * may be shorter than the drawn length.
  *
- * A generated `string` key that PHP would turn into an int key (a canonical decimal integer string
- * such as `'123'`) is rejected unless the key type also admits that int (ADR-0007 section 1,
- * ADR-0014 section 3): the trial is a discard.
+ * If PHP would convert a string key to an int outside the admitted key type, replace its first
+ * character with `a`. This preserves length and leaves every non-converting string unchanged
+ * (ADR-0007 section 1); an admitted int key is kept as PHP stores it.
  */
 final readonly class ArrayGenerator implements Generator
 {
@@ -45,7 +45,7 @@ final readonly class ArrayGenerator implements Generator
             }
             $stored = array_key_first([$key => true]);
             if ($stored !== $key && !($this->keyAdmitsInt)($stored)) {
-                throw new Rejected(sprintf('string key %s would become the int key %d', var_export($key, true), $stored));
+                $key = 'a' . substr($key, 1);
             }
             $array[$key] = $this->value->generate($buffer);
         }
