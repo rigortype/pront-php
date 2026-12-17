@@ -7,6 +7,7 @@ namespace Pront\Engine;
 use Pront\ChoiceBuffer\Draw;
 use Pront\Shrinker\Outcome;
 use Pront\Shrinker\ShrinkResult;
+use Pront\Shrinker\StopReason;
 
 /**
  * The minimal failing input found for a target (GLOSSARY): the shrunk consumed buffer, the failure
@@ -33,10 +34,11 @@ final readonly class Counterexample
     }
 
     /**
-     * Whether some re-run did not reproduce the failure: "not reproducible (flaky)".
+     * Whether the initial shrink replay or a later re-run did not reproduce the failure.
      */
     public function flaky(): bool
     {
-        return $this->reproduced < $this->reruns;
+        return $this->shrink->stopReason === StopReason::NotReproduced
+            || $this->reproduced < $this->reruns;
     }
 }
