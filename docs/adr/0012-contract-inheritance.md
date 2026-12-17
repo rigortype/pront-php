@@ -49,8 +49,7 @@ override in scope. PHP Attributes are not inherited, so Pront does this itself.
   descends from a contract class, is listed in the "unverified until Stage 3"
   category with that reason (the cause is the autoloading, not Stage 3),
   counted on the summary line, and a `--strict` item, never dropped
-  silently. Stage 1 as
-  merged does not list it yet; this follows in #44. An override made by an
+  silently. An override made by an
   out-of-`paths` intermediate class is reported on no class; its in-scope
   subclass is only listed as "unverified until Stage 3" (below).
 - Some uses cannot be seen statically before Stage 3 (for example a subclass

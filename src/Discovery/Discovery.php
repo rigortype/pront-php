@@ -102,16 +102,20 @@ final class Discovery
 
         // A chain through a class outside `paths` is followed without loading the in-scope file:
         // only its first ancestors outside the index are autoloaded, and the file is loaded only
-        // when one of them descends from a contract. This relies on the project's autoloader: an
-        // ancestor it cannot load is taken to mean the class can never be declared, and nothing
-        // is reported for it.
+        // when one of them descends from a contract. An ancestor that cannot be autoloaded leaves
+        // the relationship unknown and is reported without loading the in-scope file.
         $extra = [];
+        $unresolved = [];
         foreach ($index->classLikes() as $declaration) {
             if ($contracts === [] || in_array($declaration, $related, true) || in_array($declaration, $contracts, true)) {
                 continue;
             }
             foreach ($index->openAncestors($declaration->name) as $ancestor) {
-                if (self::autoloads($ancestor) && self::extendsAny($ancestor, $contracts)) {
+                if (!self::autoloads($ancestor)) {
+                    if ($declaration->kind === 'class') {
+                        $unresolved[$declaration->name] ??= $ancestor;
+                    }
+                } elseif (self::extendsAny($ancestor, $contracts)) {
                     $extra[] = $declaration;
                     $this->load($declaration->file, $index, $errors);
                     break;
@@ -155,7 +159,15 @@ final class Discovery
 
         $this->checkOverrides($related, $contracts, $errors);
 
-        return new DiscoveryResult($targets, $errors->all(), $this->unverified($related, $contracts));
+        $unverified = $this->unverified($related, $contracts);
+        foreach (array_keys($unresolved) as $name) {
+            if (isset($this->reported[strtolower($name)]) || isset($unverified[$name])) {
+                unset($unresolved[$name]);
+            }
+        }
+        ksort($unresolved, SORT_STRING);
+
+        return new DiscoveryResult($targets, $errors->all(), $unverified, $unresolved);
     }
 
     /**

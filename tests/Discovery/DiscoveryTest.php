@@ -676,6 +676,10 @@ final class DiscoveryTest extends TestCase
         self::assertSame(['A::m'], self::targetNames($project, $result));
         self::assertArrayNotHasKey('pront_ctl_ran', $GLOBALS);
         self::assertFalse(class_exists($project->namespace . '\\Iter', false));
+        self::assertSame(['Ctl' => 'Framework\\Controller', 'Iter' => 'Framework\\Contract'], array_combine(
+            array_map($project->relative(...), array_keys($result->unresolvedAncestors)),
+            array_map($project->relative(...), array_values($result->unresolvedAncestors)),
+        ));
     }
 
     public function testAClassAlreadyDeclaredFromAnotherFileIsAPreRunError(): void
@@ -718,7 +722,7 @@ final class DiscoveryTest extends TestCase
         self::assertSame(['C'], array_map($project->relative(...), array_keys($result->unverifiedUntilStage3)));
     }
 
-    public function testAnAutoloaderThatThrowsLeavesTheClassUnreported(): void
+    public function testAnAutoloaderThatThrowsListsTheClass(): void
     {
         $project = new Project([
             'src/A.php' => self::php('class A { #[Verify] public function m(): void {} }'),
@@ -739,7 +743,77 @@ final class DiscoveryTest extends TestCase
 
         self::assertSame([], self::errors($project, $result));
         self::assertSame(['A::m'], self::targetNames($project, $result));
+        self::assertSame([$namespace . '\\E' => $namespace . '\\Boom'], $result->unresolvedAncestors);
+    }
+
+    public function testUnresolvedAncestorsPropagateThroughIndexedClasses(): void
+    {
+        [$project, $result] = self::discover([
+            'src/A.php' => self::php('class A { #[Verify] public function m(): void {} }'),
+            'src/Mid.php' => self::php('class Mid extends Missing {}'),
+            'src/Sub.php' => self::php('class Sub extends Mid {}'),
+        ]);
+
+        self::assertSame([], self::errors($project, $result));
+        self::assertSame(['Mid' => 'Missing', 'Sub' => 'Missing'], array_combine(
+            array_map($project->relative(...), array_keys($result->unresolvedAncestors)),
+            array_map($project->relative(...), array_values($result->unresolvedAncestors)),
+        ));
+    }
+
+    public function testAutoloadedUnrelatedAncestorIsNotListed(): void
+    {
+        $project = new Project([
+            'src/A.php' => self::php('class A { #[Verify] public function m(): void {} }'),
+            'lib/Other.php' => self::php('class Other {}'),
+            'src/Sub.php' => self::php('class Sub extends Other {}'),
+        ]);
+        $autoload = static function (string $class) use ($project): void {
+            if ($class === $project->namespace . '\\Other') {
+                require $project->directory . '/lib/Other.php';
+            }
+        };
+        spl_autoload_register($autoload);
+        try {
+            $result = (new Discovery())->discover(new Config(['src']), $project->directory);
+        } finally {
+            spl_autoload_unregister($autoload);
+        }
+        self::assertSame([], $result->unresolvedAncestors);
         self::assertSame([], $result->unverifiedUntilStage3);
+    }
+
+    public function testKnownContractRelationshipIsNotAlsoListedAsUnresolved(): void
+    {
+        $project = new Project([
+            'src/Base.php' => self::php('class Base { #[Verify] public function m(): void {} }'),
+            'src/Sub.php' => self::php('class Sub extends Mid implements Missing {}'),
+            'lib/Mid.php' => self::php('interface Missing {} class Mid extends Base {}'),
+        ]);
+        $autoload = static function (string $class) use ($project): void {
+            if ($class === $project->namespace . '\\Mid') {
+                require $project->directory . '/lib/Mid.php';
+            }
+        };
+        spl_autoload_register($autoload);
+        try {
+            $result = (new Discovery())->discover(new Config(['src']), $project->directory);
+        } finally {
+            spl_autoload_unregister($autoload);
+        }
+        self::assertSame([], self::errors($project, $result));
+        self::assertSame([$project->namespace . '\\Sub' => $project->namespace . '\\Base'], $result->unverifiedUntilStage3);
+        self::assertSame([], $result->unresolvedAncestors);
+    }
+
+    public function testUnresolvedClassesAreSortedByName(): void
+    {
+        [$project, $result] = self::discover([
+            'src/Base.php' => self::php('class Base { #[Verify] public function m(): void {} }'),
+            'src/First.php' => self::php('class Z extends Missing {}'),
+            'src/Second.php' => self::php('class A extends Missing {}'),
+        ]);
+        self::assertSame(['A', 'Z'], array_map($project->relative(...), array_keys($result->unresolvedAncestors)));
     }
 
     public function testAnAbstractContractClassIsNotListedAgain(): void
