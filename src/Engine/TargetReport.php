@@ -23,6 +23,7 @@ final readonly class TargetReport
         public int $discards,
         public ?Counterexample $counterexample = null,
         public ?string $message = null,
+        public ?UnverifiableTrials $unverifiable = null,
     ) {
     }
 }

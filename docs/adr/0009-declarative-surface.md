@@ -127,8 +127,7 @@ Binding rules:
   beside it with its original replay token. The first such candidate ends the
   unverifiable trial's shrinking, so there is at most one promotion. The rule
   covers every kind of unverifiable trial, including the comparison and
-  snapshot cases of ADR-0010 section 3. Stage 1 as merged still ends the
-  target's trials at the first unverifiable trial; this follows in #38.
+  snapshot cases of ADR-0010 section 3.
 - Conditions bind the generated argument values, before the call. A target
   parameter passed by reference is a pre-run error in Stage 1 (a condition
   would see the pre-call value even when the method changed it); post-call

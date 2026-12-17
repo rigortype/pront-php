@@ -26,6 +26,7 @@ use Pront\Generator\Defaults;
 use Pront\Generator\Generator;
 use Pront\Generator\Rejected;
 use Pront\Journal\Journal;
+use Pront\Oracle\FailureKind;
 use Pront\Shrinker\Outcome;
 use Pront\Shrinker\OutcomeKind;
 use Pront\Tests\Discovery\Project;
@@ -104,6 +105,88 @@ final class EngineTest extends TestCase
         self::assertSame(range(1, 7), array_column($begins, 'k'));
         self::assertSame(array_fill(0, 7, null), array_column($begins, 'buffer'));
         self::assertSame(array_fill(0, 7, $report->seed), array_column($begins, 'seed'));
+    }
+
+    public function testUnverifiableTrialsContinueUntilARealCounterexample(): void
+    {
+        $calls = 0;
+        $property = static function (Target $target, Input $input) use (&$calls): Outcome {
+            return match (++$calls) {
+                1 => FailureKind::Unverifiable->outcome('first'),
+                2 => Outcome::passed(),
+                default => Outcome::failed('real failure'),
+            };
+        };
+        [$engine, $discovery] = $this->engine(['src/A.php' => Harness::php('final class A { #[Verify(iterations: 5)] public static function m(int $x): void {} }')], $property);
+        $report = $engine->verify($discovery->targets[0], self::RUN_SEED);
+        self::assertSame(TargetStatus::Failed, $report->status);
+        self::assertSame([3, 1, 1, 1], [$report->trials, $report->passed, $report->unverifiable?->count, $report->unverifiable?->firstK]);
+        self::assertSame('real failure', $report->counterexample?->failure->signature);
+        self::assertSame(3, $report->counterexample?->k);
+    }
+
+    public function testOnlyUnverifiableTrialsCountTowardAllIterations(): void
+    {
+        $property = static fn(Target $target, Input $input): Outcome => FailureKind::Unverifiable->outcome('binding');
+        [$engine, $discovery] = $this->engine(['src/A.php' => Harness::php('final class A { #[Verify(iterations: 4)] public static function m(int $x): void {} }')], $property);
+        $report = $engine->verify($discovery->targets[0], self::RUN_SEED);
+        self::assertSame([4, 0, 4, 1], [$report->trials, $report->passed, $report->unverifiable?->count, $report->unverifiable?->firstK]);
+        self::assertSame(FailureKind::Unverifiable, FailureKind::of($report->counterexample->failure));
+    }
+
+    public function testLaterCounterexampleIsShrunkInsteadOfFirstUnverifiableInput(): void
+    {
+        $property = static fn(Target $target, Input $input): Outcome => $input->arguments['x'] <= 0
+            ? FailureKind::Unverifiable->outcome('binding')
+            : Outcome::failed('real failure');
+        [$engine, $discovery] = $this->engine(['src/A.php' => Harness::php('final class A { #[Verify(iterations: 10, seed: 1)] public static function m(int $x): void {} }')], $property);
+        $report = $engine->verify($discovery->targets[0], self::RUN_SEED);
+
+        self::assertSame(TargetStatus::Failed, $report->status);
+        self::assertSame(4, $report->counterexample?->k);
+        self::assertSame('real failure', $report->counterexample?->failure->signature);
+        self::assertSame(1, $report->unverifiable?->firstK);
+    }
+
+    public function testRealFailureDuringUnverifiableShrinkingIsPromoted(): void
+    {
+        $calls = 0;
+        $property = static function (Target $target, Input $input) use (&$calls): Outcome {
+            return ++$calls <= 2 ? FailureKind::Unverifiable->outcome('binding') : Outcome::failed('promoted');
+        };
+        [$engine, $discovery, $journal] = $this->engine(['src/A.php' => Harness::php('final class A { #[Verify(iterations: 1)] public static function m(int $x): void {} }')], $property);
+        $report = $engine->verify($discovery->targets[0], self::RUN_SEED);
+        self::assertSame(TargetStatus::Failed, $report->status);
+        self::assertSame('promoted', $report->counterexample?->failure->signature);
+        self::assertSame([1, 1], [$report->unverifiable?->count, $report->unverifiable?->firstK]);
+        self::assertSame(5, $report->counterexample?->reproduced);
+        self::assertSame(5, self::attemptCounts($journal)['flaky']);
+    }
+
+    public function testRealFailureOnFirstShrinkReplayIsPromoted(): void
+    {
+        $calls = 0;
+        $property = static function (Target $target, Input $input) use (&$calls): Outcome {
+            return ++$calls === 1 ? FailureKind::Unverifiable->outcome('binding') : Outcome::failed('real replay');
+        };
+        [$engine, $discovery] = $this->engine(['src/A.php' => Harness::php('final class A { #[Verify(iterations: 1)] public static function m(int $x): void {} }')], $property);
+        $report = $engine->verify($discovery->targets[0], self::RUN_SEED);
+        self::assertSame(TargetStatus::Failed, $report->status);
+        self::assertSame('real replay', $report->counterexample?->failure->signature);
+        self::assertSame(1, $report->unverifiable?->firstK);
+    }
+
+    public function testUnverifiableTrialIsRetainedWhenDiscardsExceedTheLimit(): void
+    {
+        $calls = 0;
+        $property = static function (Target $target, Input $input) use (&$calls): Outcome {
+            return ++$calls === 1 ? FailureKind::Unverifiable->outcome('binding') : Outcome::discarded('discard');
+        };
+        [$engine, $discovery] = $this->engine(['src/A.php' => Harness::php('final class A { #[Verify(iterations: 2)] public static function m(int $x): void {} }')], $property);
+        $report = $engine->verify($discovery->targets[0], self::RUN_SEED);
+        self::assertSame(1, $report->unverifiable?->count);
+        self::assertSame(FailureKind::Unverifiable, FailureKind::of($report->counterexample->failure));
+        self::assertNotNull($report->message);
     }
 
     /**

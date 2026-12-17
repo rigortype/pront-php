@@ -90,6 +90,12 @@ final class BinProntTest extends TestCase
                 'Summary: 1 target: 0 passed, 0 failed, 0 flaky, 1 unverifiable, 0 too many discards',
             ],
         ];
+        yield 'unverifiable trial followed by a counterexample' => [
+            'private static int $calls = 0; #[Verify(iterations: 2)] #[\Pront\Attribute\Ensures(static function (int $return): bool { return $return < 1; })] public static function m(): int|string { return ++self::$calls === 1 ? "s" : 2; }',
+            [],
+            1,
+            ['FAIL A::m (fresh trial 2 failed', '1 unverifiable trial; first was trial 1:', 'First unverifiable replay:', 'Failure: ensures false:', '0 passed, 1 failed, 0 flaky, 0 unverifiable'],
+        ];
         yield 'nothing to verify' => [
             'public static function m(): void {}',
             [],
