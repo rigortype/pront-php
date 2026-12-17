@@ -104,13 +104,13 @@ final class Shrinker
     /**
      * Shrinks `$failing`, the consumed buffer of a failing run.
      *
-     * The first evaluation replays `$failing` itself, and its outcome is the failure every candidate
-     * must reproduce: a failure signature can depend on the call path (`Outcome::fromThrowable()`
-     * includes the stack), so the original run's outcome, classified by another caller, is not
-     * compared. When that replay does not fail, or fails differently from `$original` (the failure
-     * the trial reported, when the caller passes it), nothing is shrunk and the stop reason is
-     * `StopReason::NotReproduced`. `fromThrowable()` signatures do not depend on the call path, so
-     * passing the trial's outcome is the way to rule out shrinking a different failure.
+     * The first evaluation replays `$failing` itself. Its outcome is the failure every candidate
+     * must reproduce. If `$original` is passed, the replay must also reproduce that outcome: two
+     * failures are the same when their signatures are equal (ADR-0011 section 1). If the replay
+     * does not fail, or its signature differs from `$original`, nothing is shrunk and the stop
+     * reason is `StopReason::NotReproduced`. `Outcome::fromThrowable()` removes shared harness
+     * frames; for a throwable created outside the current call path, the caller must also supply
+     * the appropriate `$outerFrames` so those signatures remain comparable across paths.
      *
      * `$replay` regenerates the input from the buffer it is given, runs the property on it, and
      * returns the outcome; it must not keep the input once it returns (the attempt ends there,
