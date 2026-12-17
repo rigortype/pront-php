@@ -50,6 +50,8 @@ left behind, so a replay that passes does not prove the bug is gone.
 
 ### Limits
 
+- Stage 1 rejects `#[Verify]` methods with by-reference or variadic parameters, or parameters
+  without a native or PHPDoc type, as pre-run errors.
 - An infinite loop in the code under test stops the whole run: wrap the command in `timeout`, for
   example `timeout 600 vendor/bin/pront --strict`. The journal keeps the hung attempt reproducible.
 - Code under test that calls `exit` or `die`, registers its own shutdown functions, or is declared

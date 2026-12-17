@@ -132,8 +132,7 @@ Binding rules:
 - Conditions bind the generated argument values, before the call. A target
   parameter passed by reference is a pre-run error in Stage 1 (a condition
   would see the pre-call value even when the method changed it); post-call
-  binding is decided with the `$old` snapshot (#1). Stage 1 as merged does not
-  reject it yet; this follows in #41.
+  binding is decided with the `$old` snapshot (#1).
 - Names bind against the method that carries the Attribute. When the contract
   is applied to an implementation whose parameters are renamed, the parent's
   parameters are mapped to the implementation's by **position**.

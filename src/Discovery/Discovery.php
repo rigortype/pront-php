@@ -372,6 +372,12 @@ final class Discovery
             $errors->add($subject, 'is not public; Stage 1 verifies public methods only');
         }
 
+        foreach ($method->getParameters() as $parameter) {
+            if ($parameter->isPassedByReference()) {
+                $errors->add($subject, 'parameter $' . $parameter->getName() . ' is passed by reference; unsupported in Stage 1 (ADR-0009 section 4)');
+            }
+        }
+
         $signature = $this->resolver->resolve($method);
         $errors->addAll($signature->errors);
         $arguments = null;
