@@ -61,6 +61,9 @@ final class Shrinker
     /** @var \Closure(ChoiceBuffer): Outcome */
     private \Closure $replay;
 
+    /** @var ?\Closure(Outcome, list<Draw>): void */
+    private ?\Closure $onEvaluation = null;
+
     /** @var list<Draw> */
     private array $best = [];
 
@@ -113,13 +116,15 @@ final class Shrinker
      *
      * @param list<Draw> $failing
      * @param callable(ChoiceBuffer): Outcome $replay
+     * @param ?callable(Outcome, list<Draw>): void $onEvaluation called after the attempt ends, with the consumed buffer
      */
-    public function shrink(array $failing, callable $replay, ?Outcome $original = null): ShrinkResult
+    public function shrink(array $failing, callable $replay, ?Outcome $original = null, ?callable $onEvaluation = null): ShrinkResult
     {
         if ($original !== null && $original->kind !== OutcomeKind::Failed) {
             throw new \InvalidArgumentException('Only a failure can be shrunk');
         }
         $this->replay = $replay(...);
+        $this->onEvaluation = $onEvaluation === null ? null : $onEvaluation(...);
         $this->best = $failing;
         $this->failure = null;
         $this->seen = [self::key($failing) => true];
@@ -406,7 +411,10 @@ final class Shrinker
             $this->observer?->end($candidate, $outcome);
         }
 
-        return [$outcome, $buffer->consumed()];
+        $consumed = $buffer->consumed();
+        ($this->onEvaluation)?->__invoke($outcome, $consumed);
+
+        return [$outcome, $consumed];
     }
 
     /**

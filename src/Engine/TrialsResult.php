@@ -26,6 +26,7 @@ final readonly class TrialsResult
         public ?array $failingBuffer = null,
         public ?Outcome $failure = null,
         public ?string $message = null,
+        public ?UnverifiableTrials $unverifiable = null,
     ) {
     }
 }

@@ -350,12 +350,23 @@ final class Application
         $flaky = $report->status === TargetStatus::Flaky;
         $tally->verified($unverifiable ? 'unverifiable' : ($flaky ? 'flaky' : 'failed'));
         $this->line(sprintf(
-            '%s %s (fresh trial %d failed; %s)',
+            '%s %s (%s; %s)',
             $unverifiable ? 'UNVERIFIABLE' : ($flaky ? 'FLAKY' : 'FAIL'),
             $name,
-            $counterexample->k,
+            !$unverifiable && $report->unverifiable?->firstK === $counterexample->k
+                ? "failure found while shrinking trial {$counterexample->k}"
+                : "fresh trial {$counterexample->k} failed",
             $counts,
         ));
+        if ($report->unverifiable !== null) {
+            $first = $report->unverifiable;
+            $this->line('  ' . Tally::plural($first->count, 'unverifiable trial') . "; first was trial {$first->firstK}:");
+            $this->input($target, ChoiceBuffer::repairing($first->buffer), $first->buffer, true);
+            $this->line('  First unverifiable replay: ' . $this->replayCommand(new ReplayToken($name, $report->seed, $first->firstK, $first->buffer)));
+        }
+        if ($report->message !== null) {
+            $this->line('  Too many discards: ' . $report->message);
+        }
         $this->line("  Failure: {$counterexample->failure->signature}");
         if ($unverifiable) {
             $this->line('  A condition raised a TypeError binding a value: the trial is neither a pass nor a counterexample (ADR-0009 section 4).');

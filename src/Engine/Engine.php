@@ -15,6 +15,7 @@ use Pront\Generator\Discards;
 use Pront\Generator\Rejected;
 use Pront\Generator\TooManyDiscards;
 use Pront\Journal\Journal;
+use Pront\Oracle\FailureKind;
 use Pront\Shrinker\AttemptObserver;
 use Pront\Shrinker\Outcome;
 use Pront\Shrinker\OutcomeKind;
@@ -101,9 +102,8 @@ final class Engine
     }
 
     /**
-     * The verify-and-shrink loop of one target: its fresh trials until `iterations` passed, a
-     * failure or too many discards; a failure is shrunk and its counterexample re-run
-     * `$flakyRuns` times.
+     * Fresh trials continue until `iterations` have passed or are unverifiable, a real failure,
+     * or too many discards. A failure is shrunk and re-run `$flakyRuns` times.
      */
     public function verify(Target $target, int $runSeed): TargetReport
     {
@@ -118,16 +118,20 @@ final class Engine
         }
         $result = $trials->getReturn();
         $name = $target->name();
-        if ($result->status === TrialsStatus::Completed) {
+        if ($result->status === TrialsStatus::Completed && $result->unverifiable === null) {
             return new TargetReport($name, $seed, TargetStatus::Passed, $result->trials, $result->passed, $result->discards);
         }
-        if ($result->status === TrialsStatus::TooManyDiscards) {
+        if ($result->status === TrialsStatus::TooManyDiscards && $result->unverifiable === null) {
             return new TargetReport($name, $seed, TargetStatus::TooManyDiscards, $result->trials, $result->passed, $result->discards, message: $result->message);
         }
-        if ($result->failingBuffer === null || $result->failure === null) {
+        $first = $result->unverifiable;
+        $failure = $result->failure ?? $first?->failure;
+        $buffer = $result->failingBuffer ?? $first?->buffer;
+        $k = $result->failure === null ? $first?->firstK : $result->trials;
+        if ($buffer === null || $failure === null || $k === null) {
             throw new \LogicException('A failed trial result carries its buffer and failure');
         }
-        $counterexample = $this->counterexample($target, $seed, $result->trials, $result->failingBuffer, $result->failure);
+        $counterexample = $this->counterexample($target, $seed, $k, $buffer, $failure);
 
         return new TargetReport(
             $name,
@@ -137,12 +141,15 @@ final class Engine
             $result->passed,
             $result->discards,
             $counterexample,
+            message: $result->status === TrialsStatus::TooManyDiscards ? $result->message : null,
+            unverifiable: $first,
         );
     }
 
     /**
      * The trial iterator (ADR-0004 item 1): yields fresh trial `k` (from 1) of `$target`, generated
-     * from its own stream `Prng::forTrial($seed, k)`, until `iterations` trials passed. The caller
+     * from its own stream `Prng::forTrial($seed, k)`, until `iterations` trials passed or were
+     * unverifiable. The caller
      * runs each trial and sends back its `Outcome` with `Generator::send()` (a discard as
      * `Outcome::discarded()` with the rejection's message, never the `Rejected` itself: its stack
      * trace holds the input); it must not keep the trial's input (see `Trial`).
@@ -151,7 +158,7 @@ final class Engine
      * the outcome was sent and the input released; a throwable from releasing the input (a
      * destructor) fails the trial unless it already failed. A discard (while generating, or sent back)
      * counts toward `k` but not toward the iterations; exceeding the discard threshold stops the
-     * iterator with `TrialsStatus::TooManyDiscards`. A failure stops it with `TrialsStatus::Failed`;
+     * iterator with `TrialsStatus::TooManyDiscards`. A real failure stops it with `TrialsStatus::Failed`;
      * a failure while generating is not yielded. The return value is the `TrialsResult`.
      *
      * @return \Generator<int, Trial, Outcome, TrialsResult>
@@ -161,7 +168,8 @@ final class Engine
         $name = $target->name();
         $discards = new Discards($target->verify->iterations);
         $passed = 0;
-        for ($k = 1; $passed < $target->verify->iterations; $k++) {
+        $unverifiable = null;
+        for ($k = 1; $passed + ($unverifiable?->count ?? 0) < $target->verify->iterations; $k++) {
             $buffer = ChoiceBuffer::fresh(Prng::forTrial($seed, $k));
             $outcome = null;
             $n = $this->journal->begin(AttemptKind::Fresh, $name, $seed, $k, null);
@@ -198,14 +206,18 @@ final class Engine
                 try {
                     $discards->record(new Rejected($outcome->reason ?? 'the property discarded the input'));
                 } catch (TooManyDiscards $tooMany) {
-                    return new TrialsResult(TrialsStatus::TooManyDiscards, $k, $passed, $discards->count(), message: $tooMany->getMessage());
+                    return new TrialsResult(TrialsStatus::TooManyDiscards, $k, $passed, $discards->count(), message: $tooMany->getMessage(), unverifiable: $unverifiable);
                 }
+            } elseif (FailureKind::of($outcome) === FailureKind::Unverifiable) {
+                $unverifiable = $unverifiable === null
+                    ? new UnverifiableTrials(1, $k, $buffer->consumed(), $outcome)
+                    : new UnverifiableTrials($unverifiable->count + 1, $unverifiable->firstK, $unverifiable->buffer, $unverifiable->failure);
             } else {
-                return new TrialsResult(TrialsStatus::Failed, $k, $passed, $discards->count(), $buffer->consumed(), $outcome);
+                return new TrialsResult(TrialsStatus::Failed, $k, $passed, $discards->count(), $buffer->consumed(), $outcome, unverifiable: $unverifiable);
             }
         }
 
-        return new TrialsResult(TrialsStatus::Completed, $k - 1, $passed, $discards->count());
+        return new TrialsResult(TrialsStatus::Completed, $k - 1, $passed, $discards->count(), unverifiable: $unverifiable);
     }
 
     /**
@@ -265,7 +277,18 @@ final class Engine
             }
         };
         $shrinker = new Shrinker($this->maxShrinkEvaluations, $this->maxShrinkSeconds, $observer, $this->clock);
-        $shrink = $shrinker->shrink($failing, fn(ChoiceBuffer $buffer): Outcome => $this->attempt($target, $seed, $k, $buffer), $failure);
+        $promote = FailureKind::of($failure) === FailureKind::Unverifiable
+            ? static function (Outcome $candidate, array $consumed): void {
+                if ($candidate->kind === OutcomeKind::Failed && FailureKind::of($candidate) !== FailureKind::Unverifiable) {
+                    throw new PromotedFailure($consumed, $candidate);
+                }
+            }
+            : null;
+        try {
+            $shrink = $shrinker->shrink($failing, fn(ChoiceBuffer $buffer): Outcome => $this->attempt($target, $seed, $k, $buffer), $failure, $promote);
+        } catch (PromotedFailure $promoted) {
+            return $this->counterexample($target, $seed, $k, $promoted->buffer, $promoted->failure);
+        }
 
         $reproduced = 0;
         for ($run = 0; $run < $this->flakyRuns; $run++) {
