@@ -118,6 +118,11 @@ final class DiscoveryTest extends TestCase
             [],
             ['A::m() parameter $o: class type ArrayObject cannot be generated until Stage 2', 'A::m() parameter $m: mixed cannot be generated'],
         ];
+        yield 'reference target parameters are rejected, unannotated methods are unaffected' => [
+            'final class A { #[Verify] public static function bad(int &$x, bool &$y): void {} public static function other(int &$z): void {} #[Verify] public static function good(int $x): void {} }',
+            ['A::good'],
+            ['A::bad(): parameter $x is passed by reference', 'A::bad(): parameter $y is passed by reference'],
+        ];
         yield 'non-public method' => [
             'final class A { #[Verify] private static function m(): void {} }',
             [],

@@ -59,6 +59,18 @@ final class BinProntTest extends TestCase
             2,
             ['Pre-run errors (1):', '  - A::cb() parameter $c: callable', 'PASS A::m', '1 passed, 0 failed', '1 pre-run error;'],
         ];
+        yield 'reference parameter is a pre-run error and other targets run' => [
+            '#[Verify] public static function bad(int &$x): void {} public static function ignored(int &$x): void {} #[Verify] public static function good(): void {}',
+            [],
+            2,
+            ['Pre-run errors (1):', 'A::bad(): parameter $x is passed by reference', 'PASS A::good', '1 pre-run error;'],
+        ];
+        yield 'a counterexample wins over a reference parameter error' => [
+            '#[Verify] public static function bad(int &$x): void {} #[Verify] public static function fails(): void { throw new \Error("failure"); }',
+            [],
+            1,
+            ['Pre-run errors (1):', 'A::bad(): parameter $x is passed by reference', 'FAIL A::fails', '1 pre-run error;'],
+        ];
         yield 'a counterexample wins over a pre-run error' => [
             '#[Verify] public static function cb(callable $c): void {} #[Verify] public static function m(bool $b): int { return 1 / 0; }',
             [],
