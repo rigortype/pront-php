@@ -33,7 +33,7 @@ use Pront\Shrinker\Outcome;
  * when its own run's report did not finish (it writes `reported` after STDERR), so it is reported
  * again, with the fatal message, rather than risk a token nobody saw. Then the scanned files are rotated: the newest
  * `KEEP` (by modification time before this scan, then by name) are kept, and of the others only
- * files that are `done`, `reported`, or hold no attempt are deleted.
+ * files that are `done`, `reported`, or hold no attempt in flight are deleted.
  */
 final class Journal
 {
@@ -249,7 +249,7 @@ final class Journal
     /**
      * Reports the unfinished attempts of one locked run file and marks it `reported`. Returns
      * whether rotation may delete the file: it is `done`, `reported` (now or before), or holds no
-     * attempt.
+     * attempt in flight.
      *
      * @param resource $handle
      * @param callable(RecoveredAttempt): void $onRecovered
@@ -262,7 +262,6 @@ final class Journal
         $open = [];
         /** @var array<int, string> $fatal attempt => message of its fatal record */
         $fatal = [];
-        $attempts = 0;
         $content = (string) stream_get_contents($handle, null, 0);
         foreach (explode("\n", $content) as $line) {
             $record = json_decode($line, true);
@@ -274,7 +273,6 @@ final class Journal
                 case 'begin':
                     if (is_int($n)) {
                         $open[$n] = $record;
-                        $attempts++;
                     }
                     break;
                 case 'end':
@@ -297,7 +295,7 @@ final class Journal
             return true;
         }
         if ($open === []) {
-            return $attempts === 0;
+            return true;
         }
         $runId = basename($path, '.jsonl');
         foreach ($open as $n => $begin) {

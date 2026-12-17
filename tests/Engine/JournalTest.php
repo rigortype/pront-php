@@ -169,7 +169,7 @@ final class JournalTest extends TestCase
         self::assertSame([self::token(4)], self::recover($project->directory));
     }
 
-    public function testRotationKeepsTheNewest20AndOnlyDeletesDoneReportedOrEmptyFiles(): void
+    public function testRotationKeepsTheNewest20AndDeletesFilesWithNoUnreportedAttempt(): void
     {
         $project = new Project([]);
         $runs = self::runs($project->directory);
@@ -195,7 +195,8 @@ final class JournalTest extends TestCase
         self::assertTrue(flock($live, LOCK_EX));
 
         $tokens = [];
-        $journal = Journal::start($project->directory, static function (RecoveredAttempt $a) use (&$tokens): void {
+        $journal = Journal::start($project->directory, static function (RecoveredAttempt $a) use (&$tokens, $runs): void {
+            self::assertFileExists("{$runs}/stale-crash.jsonl", 'the crash file still exists while its token is reported');
             $tokens[] = $a->token;
         }, 'zz-current');
         flock($live, LOCK_UN);
@@ -203,7 +204,7 @@ final class JournalTest extends TestCase
 
         self::assertSame([self::token(6)], $tokens, 'an old crash is reported before its file is rotated away');
         $expected = array_map(static fn(int $i): string => "old-{$i}.jsonl", range(5, 24));
-        $expected = array_merge($expected, ['not-a-run.txt', 'stale-ended.jsonl', 'stale-locked.jsonl', 'zz-current.jsonl']);
+        $expected = array_merge($expected, ['not-a-run.txt', 'stale-locked.jsonl', 'zz-current.jsonl']);
         sort($expected);
         $remaining = array_values(array_diff(scandir($runs) ?: [], ['.', '..']));
         self::assertSame($expected, $remaining);
