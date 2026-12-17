@@ -20,6 +20,7 @@ use Pront\Generator\Rejected;
  * shrinking terminates without relying on the budget.
  *
  * Passes, repeated until a full round accepts nothing (the fixpoint) or the budget is spent:
+ * 0. re-encode an edge value as its uniform draws, then lower slots when that candidate is accepted;
  * 1. block deletion of 8, 4, 2 and 1 consecutive draws;
  * 2. slot lowering: binary search toward 0 on monotone slots (an int or float magnitude, a length,
  *    an index, a bool, a nullable, a character position, a float edge index); the other slots only
@@ -41,9 +42,9 @@ use Pront\Generator\Rejected;
  * whose recording was already evaluated is not run again and costs nothing.
  *
  * `StopReason::Fixpoint` is a local minimum of these passes, not the global shortlex minimum. Known
- * cases: a list or string at an edge length (the selector) never moves to a shorter uniform length,
- * because that needs one more draw; a float `kind` 2 is tried only at its kind 0 neighbour, never
- * at kind 1; the two kind 1 magnitude slots are lowered one at a time.
+ * cases: a string edge reached after its unused draws were deleted can remain at that edge when
+ * re-encoding it would make a longer buffer; a float `kind` 2 is tried only at its kind 0
+ * neighbour, never at kind 1; the two kind 1 magnitude slots are lowered one at a time.
  */
 final class Shrinker
 {
@@ -66,6 +67,9 @@ final class Shrinker
 
     /** @var list<Draw> */
     private array $best = [];
+
+    /** @var array<int, array{remove: int, draws: list<Draw>}> encodings for the current best */
+    private array $edgeEncodings = [];
 
     private ?Outcome $failure = null;
 
@@ -126,6 +130,7 @@ final class Shrinker
         $this->replay = $replay(...);
         $this->onEvaluation = $onEvaluation === null ? null : $onEvaluation(...);
         $this->best = $failing;
+        $this->edgeEncodings = [];
         $this->failure = null;
         $this->seen = [self::key($failing) => true];
         $this->evaluations = 0;
@@ -133,13 +138,14 @@ final class Shrinker
         $this->deadline = ($this->clock)() + $this->maxSeconds;
 
         try {
-            [$first] = $this->evaluate($failing);
+            [$first, , $this->edgeEncodings] = $this->evaluate($failing);
             $this->failure = $first;
             if ($first->kind !== OutcomeKind::Failed || ($original !== null && !$first->reproduces($original))) {
                 return new ShrinkResult($this->best, $first, $this->evaluations, 0, StopReason::NotReproduced);
             }
             do {
                 $before = $this->accepted;
+                $this->edgeReencoding();
                 $this->blockDeletion();
                 $this->slotLowering();
                 $this->jointEdit();
@@ -150,6 +156,22 @@ final class Shrinker
         }
 
         return new ShrinkResult($this->best, $this->failure, $this->evaluations, $this->accepted, $stop);
+    }
+
+    private function edgeReencoding(): void
+    {
+        for ($index = 0; $index < count($this->best); $index++) {
+            $encoding = $this->edgeEncodings[$index] ?? null;
+            if ($encoding === null || $this->best[$index]->kind !== DrawKind::Selector) {
+                continue;
+            }
+            $candidate = $this->best;
+            $candidate[$index] = new Draw(DrawKind::Selector, [0]);
+            array_splice($candidate, $index + 1, $encoding['remove'], $encoding['draws']);
+            if ($this->try($candidate)) {
+                $this->slotLowering();
+            }
+        }
     }
 
     private function blockDeletion(): void
@@ -370,11 +392,12 @@ final class Shrinker
             return false;
         }
         $this->seen[$key] = true;
-        [$outcome, $consumed] = $this->evaluate($candidate);
+        [$outcome, $consumed, $encodings] = $this->evaluate($candidate);
         if ($this->failure === null || !$outcome->reproduces($this->failure) || Simplicity::compareBuffers($consumed, $this->best) >= 0) {
             return false;
         }
         $this->best = $consumed;
+        $this->edgeEncodings = $encodings;
         $this->seen[self::key($consumed)] = true;
         $this->accepted++;
 
@@ -385,7 +408,7 @@ final class Shrinker
      * Runs one attempt on `$candidate` once the budget allows it.
      *
      * @param list<Draw> $candidate
-     * @return array{Outcome, list<Draw>} the outcome and the consumed buffer
+     * @return array{Outcome, list<Draw>, array<int, array{remove: int, draws: list<Draw>}>} the outcome, consumed buffer and edge encodings
      * @throws BudgetSpent
      */
     private function evaluate(array $candidate): array
@@ -414,7 +437,7 @@ final class Shrinker
         $consumed = $buffer->consumed();
         ($this->onEvaluation)?->__invoke($outcome, $consumed);
 
-        return [$outcome, $consumed];
+        return [$outcome, $consumed, $buffer->edgeEncodings()];
     }
 
     /**

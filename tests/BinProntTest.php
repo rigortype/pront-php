@@ -169,7 +169,7 @@ final class BinProntTest extends TestCase
         [$code, $stdout, $stderr] = self::pront($project, ['--seed', '42', ...$arguments]);
         $stdout = $project->relative($stdout);
 
-        self::assertStringStartsWith('Pront ' . Version::ID . " (seed 42, algorithm pront-1)\n", $stdout);
+        self::assertStringStartsWith('Pront ' . Version::ID . " (seed 42, algorithm pront-2)\n", $stdout);
         self::assertContainsInOrder($expected, $stdout);
         self::assertSame('', $stderr);
         self::assertSame($exitCode, $code, $stdout);
@@ -232,7 +232,7 @@ final class BinProntTest extends TestCase
 
         self::assertSame(1, $first);
         self::assertSame($out1, $out2);
-        self::assertStringStartsWith('Pront ' . Version::ID . ' (seed -7, algorithm pront-1)', $out1);
+        self::assertStringStartsWith('Pront ' . Version::ID . ' (seed -7, algorithm pront-2)', $out1);
         // The target seeds derive from the run seed.
         self::assertNotSame(self::targetSeeds($out1), self::targetSeeds($out3));
     }
@@ -243,7 +243,7 @@ final class BinProntTest extends TestCase
 
         [$code, $stdout] = self::pront($project, []);
         self::assertSame(0, $code);
-        self::assertMatchesRegularExpression('/\APront \S+ \(seed -?\d+, algorithm pront-1\)\n/', $stdout);
+        self::assertMatchesRegularExpression('/\APront \S+ \(seed -?\d+, algorithm pront-2\)\n/', $stdout);
     }
 
     public function testReplayReproducesThePrintedCounterexampleAndSaysWhenItNoLongerFails(): void
@@ -258,7 +258,7 @@ final class BinProntTest extends TestCase
         self::assertSame(1, $code, $replay);
         self::assertSame('', $stderr);
         self::assertContainsInOrder([
-            'Pront ' . Version::ID . " (replay, seed 1, algorithm pront-1)\n",
+            'Pront ' . Version::ID . " (replay, seed 1, algorithm pront-2)\n",
             "Replaying A::m: fresh trial 1 of seed 1, recorded buffer of 2 draws\n  Input:\n    \$x = 100\n",
             "FAIL A::m: the replay failed\n  Failure: return type: A::m returned int, declared int<min, 99>\n",
             'Summary: 1 replayed attempt: 0 passed, 1 failed, 0 flaky, 0 unverifiable, 0 too many discards; 0 replay errors; 0 pre-run errors; ' . self::ZERO_COUNTS,
@@ -465,7 +465,7 @@ final class BinProntTest extends TestCase
 
         [$code, $stdout, $stderr] = self::pront($project, ['--seed', '5']);
         self::assertSame(1, $code, $stderr);
-        self::assertStringStartsWith('Pront ' . Version::ID . " (seed 5, algorithm pront-1)\n", $stdout);
+        self::assertStringStartsWith('Pront ' . Version::ID . " (seed 5, algorithm pront-2)\n", $stdout);
         self::assertSame(1, preg_match('/^Replay token: (pront:\S+)$/m', $stderr, $match), $stderr);
         self::assertStringContainsString('Allowed memory size', $stderr);
 
@@ -490,14 +490,14 @@ final class BinProntTest extends TestCase
 
         [$code, $stdout] = self::pront($project, ['--seed', '9']);
         self::assertNotSame(0, $code);
-        self::assertSame('Pront ' . Version::ID . " (seed 9, algorithm pront-1)\n\n", $stdout);
+        self::assertSame('Pront ' . Version::ID . " (seed 9, algorithm pront-2)\n\n", $stdout);
 
         unlink($project->directory . '/kill');
         [$code, $stdout] = self::pront($project, ['--seed', '9']);
         $stdout = $project->relative($stdout);
         self::assertSame(0, $code, $stdout);
         self::assertSame(1, preg_match(
-            '/\APront \S+ \(seed 9, algorithm pront-1\)\nPront: run \S+ stopped during a fresh attempt of A::m \(fresh trial 1\); nothing was re-run\.\nReplay token: (pront:\S+)\n/',
+            '/\APront \S+ \(seed 9, algorithm pront-2\)\nPront: run \S+ stopped during a fresh attempt of A::m \(fresh trial 1\); nothing was re-run\.\nReplay token: (pront:\S+)\n/',
             $stdout,
             $match,
         ), $stdout);
@@ -582,7 +582,7 @@ final class BinProntTest extends TestCase
         [$code, $stdout, $stderr] = self::pront($project, ['--seed', '1', ...$arguments]);
         self::assertSame(2, $code, $stdout);
         self::assertSame('', $stderr);
-        self::assertStringStartsWith('Pront ' . Version::ID . " (seed 1, algorithm pront-1)\n", $stdout);
+        self::assertStringStartsWith('Pront ' . Version::ID . " (seed 1, algorithm pront-2)\n", $stdout);
         self::assertStringContainsString($expected, $stdout);
     }
 

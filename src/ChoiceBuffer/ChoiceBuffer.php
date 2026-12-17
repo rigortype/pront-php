@@ -33,6 +33,21 @@ final class ChoiceBuffer
     /** @var list<Draw> */
     private array $consumed = [];
 
+    /** @var array<int, array{remove:int, draws:list<Draw>}> */
+    private array $edgeEncodings = [];
+
+    /** @param list<Draw> $draws */
+    public function recordEdgeEncoding(int $selector, int $remove, array $draws): void
+    {
+        $this->edgeEncodings[$selector] = ['remove' => $remove, 'draws' => $draws];
+    }
+
+    /** @return array<int, array{remove:int, draws:list<Draw>}> */
+    public function edgeEncodings(): array
+    {
+        return $this->edgeEncodings;
+    }
+
     /** @var list<int<0, max>> slots read by the draw in progress */
     private array $current = [];
 
@@ -129,10 +144,10 @@ final class ChoiceBuffer
     /**
      * An `int` in [`$min`, `$max`]; slots `[magnitude, side]` (`IntOrder`).
      */
-    public function drawInt(int $min, int $max): int
+    public function drawInt(int $min, int $max, ?int $preferred = null): int
     {
         IntOrder::origin($min, $max);
-        $this->begin(fn(Prng $prng): array => IntOrder::encode($prng->intInRange($min, $max), $min, $max));
+        $this->begin(fn(Prng $prng): array => IntOrder::encode($preferred ?? $prng->intInRange($min, $max), $min, $max));
         $value = $this->decodeInt($this->slot(), $this->slot(), $min, $max, DrawKind::Int);
         $this->end(DrawKind::Int);
 
@@ -167,9 +182,9 @@ final class ChoiceBuffer
     /**
      * A `bool`; `false` is the simplest.
      */
-    public function drawBool(): bool
+    public function drawBool(?bool $preferred = null): bool
     {
-        return $this->drawUpTo(1, DrawKind::Bool) === 1;
+        return $this->drawUpTo(1, DrawKind::Bool, $preferred === null ? null : (int) $preferred) === 1;
     }
 
     /**
@@ -195,9 +210,9 @@ final class ChoiceBuffer
     /**
      * A Unicode scalar value (code point) in the character ordering (`Characters`).
      */
-    public function drawCharacter(): int
+    public function drawCharacter(?int $preferred = null): int
     {
-        $this->begin(fn(Prng $prng): array => [Characters::positionOf(Characters::fresh($prng))]);
+        $this->begin(fn(Prng $prng): array => [Characters::positionOf($preferred ?? Characters::fresh($prng))]);
         $codePoint = Characters::codePointAt($this->clampSlot(0, $this->slot(), Characters::POSITION_COUNT - 1, 'character position', DrawKind::Character));
         $this->end(DrawKind::Character);
 
@@ -209,14 +224,14 @@ final class ChoiceBuffer
      * `DEFAULT_MAX_LENGTH`, or `$min` when that is larger, so a type whose minimum length exceeds
      * the default stays generatable.
      */
-    public function drawLength(int $min, ?int $max = null): int
+    public function drawLength(int $min, ?int $max = null, ?int $preferred = null): int
     {
         $max ??= max(self::DEFAULT_MAX_LENGTH, $min);
         if ($min < 0 || $max < $min) {
             throw new \InvalidArgumentException("Invalid length range [{$min}, {$max}]");
         }
 
-        return $min + $this->drawUpTo($max - $min, DrawKind::Length);
+        return $min + $this->drawUpTo($max - $min, DrawKind::Length, $preferred === null ? null : $preferred - $min);
     }
 
     /**
@@ -352,9 +367,9 @@ final class ChoiceBuffer
      *
      * @param int<0, max> $maxPosition
      */
-    private function drawUpTo(int $maxPosition, DrawKind $kind): int
+    private function drawUpTo(int $maxPosition, DrawKind $kind, ?int $preferred = null): int
     {
-        $this->begin(static fn(Prng $prng): array => [$prng->uniformUnsigned($maxPosition)]);
+        $this->begin(static fn(Prng $prng): array => [$preferred ?? $prng->uniformUnsigned($maxPosition)]);
         $slot = $this->clampSlot(0, $this->slot(), $maxPosition, "{$kind->name} slot", $kind);
         $this->end($kind);
 

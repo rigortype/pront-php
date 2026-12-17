@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Pront\Generator;
 
 use Pront\ChoiceBuffer\ChoiceBuffer;
+use Pront\ChoiceBuffer\Draw;
+use Pront\ChoiceBuffer\DrawKind;
 
 /**
  * `bool`: both values are edge values (ADR-0007 section 1), so the selector comes first like for
@@ -21,8 +23,14 @@ final readonly class BoolGenerator implements Generator
 
     public function generate(ChoiceBuffer $buffer): bool
     {
+        $index = count($buffer->consumed());
         $edge = $buffer->drawSelector(count(self::EDGES), $this->edgeRatio);
+        $value = $edge === null ? null : self::EDGES[$edge];
+        $uniform = $buffer->drawBool($value);
+        if ($edge !== null) {
+            $buffer->recordEdgeEncoding($index, 1, [new Draw(DrawKind::Bool, [(int) $value])]);
+        }
 
-        return $edge === null ? $buffer->drawBool() : self::EDGES[$edge];
+        return $value ?? $uniform;
     }
 }
