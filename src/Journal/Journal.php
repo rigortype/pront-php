@@ -33,7 +33,7 @@ use Pront\Shrinker\Outcome;
  * when its own run's report did not finish (it writes `reported` after STDERR), so it is reported
  * again, with the fatal message, rather than risk a token nobody saw. Then the scanned files are rotated: the newest
  * `KEEP` (by modification time before this scan, then by name) are kept, and of the others only
- * files that are `done`, `reported`, or hold no attempt are deleted.
+ * files that are `done`, `reported`, or hold no attempt in flight are deleted.
  */
 final class Journal
 {
