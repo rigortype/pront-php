@@ -42,8 +42,7 @@ final class ShrinkerTest extends TestCase
 
     /**
      * A type, a property (true = holds), and the minimal counterexample every uniform start must
-     * shrink to. The properties hold for every edge value of the type: an edge takes one draw, so a
-     * failing edge would be the shortlex minimum (see `testEdgeValuesAreShortlexSmallerThanUniformValues()`).
+     * shrink to.
      *
      * @return iterable<string, array{Type, \Closure(mixed): bool, mixed}>
      */
@@ -114,18 +113,85 @@ final class ShrinkerTest extends TestCase
     }
 
     /**
-     * An edge value takes one draw and a uniform value two, so the shortest failing buffer is an edge
-     * when one fails (ADR-0002 section 4: edge values are minimal by design), here PHP_INT_MAX for
-     * an offending list element rather than 10.
+     * A list element that fails at 10 or above shrinks to 10 even with the default edge ratio.
      */
-    public function testEdgeValuesAreShortlexSmallerThanUniformValues(): void
+    public function testEdgeValuesCanShrinkToSmallerUniformValues(): void
     {
-        $generator = (new GeneratorFactory(0.0))->forType(new ListType(new IntType()));
+        $generator = (new GeneratorFactory())->forType(new ListType(new IntType()));
         $property = static fn(array $l): bool => array_filter($l, static fn(int $x): bool => $x >= 10) === [];
         foreach (self::failingStarts($generator, $property, self::STARTS) as $start) {
             $result = self::shrink($generator, $property, $start);
-            self::assertSame([PHP_INT_MAX], $generator->generate(ChoiceBuffer::replay($result->slots())));
+            self::assertSame([10], $generator->generate(ChoiceBuffer::replay($result->slots())));
         }
+    }
+
+    /** @return iterable<string, array{list<list<int>>}> */
+    public static function edgeIntRecordings(): iterable
+    {
+        yield 'original encoding' => [[[5], [PHP_INT_MAX, 0]]];
+        yield 'unused draw zero filled' => [[[5], [0, 0]]];
+    }
+
+    #[DataProvider('edgeIntRecordings')]
+    public function testReencodingAnIntegerEdgeUsesTheEdgeValue(array $slots): void
+    {
+        $generator = (new GeneratorFactory())->forType(new IntType());
+        $start = self::consume($generator, $slots);
+        $result = self::shrink($generator, static fn(int $x): bool => $x <= 5, $start);
+        self::assertSame(6, $generator->generate(ChoiceBuffer::replay($result->slots())));
+        self::assertSame(StopReason::Fixpoint, $result->stopReason);
+    }
+
+    public function testEdgeLengthShrinksToThree(): void
+    {
+        $generator = (new GeneratorFactory())->forType(new ListType(new IntType()));
+        $start = self::consume($generator, [[3], [0]]);
+        self::assertCount(16, $generator->generate(ChoiceBuffer::replay(self::slotsOf($start))));
+        $result = self::shrink($generator, static fn(array $value): bool => count($value) < 3, $start);
+        self::assertSame([0, 0, 0], $generator->generate(ChoiceBuffer::replay($result->slots())));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function stringEdges(): iterable
+    {
+        yield 'two digits' => ['00'];
+        yield 'Japanese' => ['日本語'];
+    }
+
+    #[DataProvider('stringEdges')]
+    public function testFreshStringEdgesShrinkToSimplestNonemptyString(string $edge): void
+    {
+        $generator = (new GeneratorFactory(1.0))->forType(new StringType());
+        $start = null;
+        for ($k = 1; $k <= 5000; $k++) {
+            $buffer = ChoiceBuffer::fresh(Prng::forTrial(42, $k));
+            if ($generator->generate($buffer) === $edge) {
+                $start = $buffer->consumed();
+                break;
+            }
+        }
+        self::assertNotNull($start);
+        $result = self::shrink($generator, static fn(string $value): bool => $value === '', $start);
+        self::assertSame('a', $generator->generate(ChoiceBuffer::replay($result->slots())));
+    }
+
+    public function testStringEdgeReachedAfterItsUnusedDrawsWereDeletedCanRemainAtSpace(): void
+    {
+        $generator = (new GeneratorFactory())->forType(new StringType());
+        $start = self::consume($generator, [[8], [0]]);
+        self::assertSame(str_repeat('a', 1000), $generator->generate(ChoiceBuffer::replay(self::slotsOf($start))));
+        $result = self::shrink($generator, static fn(string $value): bool => $value === '', $start);
+        self::assertSame(' ', $generator->generate(ChoiceBuffer::replay($result->slots())));
+        self::assertSame(StopReason::Fixpoint, $result->stopReason);
+    }
+
+    public function testStringReencodingKeepsFollowingDrawsAligned(): void
+    {
+        $generator = (new GeneratorFactory())->forType(new ArrayShapeType(['a' => new StringType(), 'b' => new IntType()]));
+        $start = self::consume($generator, [[4], [2], [52], [52], [0], [10, 0]]);
+        $property = static fn(array $value): bool => $value['a'] === '' || $value['b'] < 10;
+        $result = self::shrink($generator, $property, $start);
+        self::assertSame(['a' => 'a', 'b' => 10], $generator->generate(ChoiceBuffer::replay($result->slots())));
     }
 
     /**
@@ -134,7 +200,16 @@ final class ShrinkerTest extends TestCase
      */
     public function testSelectorIsTriedAtEveryLowerValue(): void
     {
-        $generator = (new GeneratorFactory())->forType(new IntType());
+        $generator = new class implements Generator {
+            public function generate(ChoiceBuffer $buffer): int
+            {
+                return match ($buffer->drawSelector(11, 0.0)) {
+                    4 => PHP_INT_MAX,
+                    10 => 2 ** 32,
+                    default => 0,
+                };
+            }
+        };
         $start = self::consume($generator, [[11]]);
         self::assertSame(2 ** 32, $generator->generate(ChoiceBuffer::replay(self::slotsOf($start))));
         $property = static fn(int $x): bool => $x !== PHP_INT_MAX && $x !== 2 ** 32;
