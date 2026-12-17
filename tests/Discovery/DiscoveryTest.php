@@ -138,6 +138,13 @@ final class DiscoveryTest extends TestCase
             [],
             ['A::m(): #[Pront\Attribute\Verify]: iterations must be at least 1, 0 given'],
         ];
+        foreach (['-0.1', '1.5', 'NAN', 'INF'] as $invalid) {
+            yield "invalid edge ratio {$invalid}" => [
+                "final class A { #[Verify(edgeRatio: {$invalid})] public static function m(): void {} }",
+                [],
+                ['A::m(): #[Pront\\Attribute\\Verify]: edgeRatio must be finite and within [0, 1]'],
+            ];
+        }
         yield 'argument of the wrong type, PHP\'s own message' => [
             'final class A { #[Verify(iterations: "many")] public static function m(): void {} }',
             [],

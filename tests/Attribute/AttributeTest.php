@@ -32,6 +32,7 @@ final class AttributeTest extends TestCase
 
         self::assertSame(100, $verify->iterations);
         self::assertNull($verify->seed);
+        self::assertSame(0.1, $verify->edgeRatio);
         self::assertSame(1, (new Verify(iterations: 1))->iterations);
         self::assertSame(-3, (new Verify(seed: -3))->seed);
     }
