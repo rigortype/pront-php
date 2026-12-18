@@ -16,9 +16,27 @@ if (!is_dir($root) || !chdir($root)) {
 }
 $errors = [];
 
+$exactFile = static function (string $path): bool {
+    static $entries = [];
+    if (!is_file($path)) {
+        return false;
+    }
+    $parent = '.';
+    foreach (explode('/', $path) as $part) {
+        if (!isset($entries[$parent])) {
+            $entries[$parent] = array_fill_keys(scandir($parent) ?: [], true);
+        }
+        if (!isset($entries[$parent][$part])) {
+            return false;
+        }
+        $parent .= '/' . $part;
+    }
+
+    return true;
+};
 $tracked = array_values(array_filter(
     explode("\0", (string) shell_exec('git ls-files -co --exclude-standard -z')),
-    static fn (string $f): bool => $f !== '' && is_file($f), // drop files deleted in the worktree
+    static fn (string $f): bool => $f !== '' && $exactFile($f), // drop files deleted or renamed in the worktree
 ));
 $trackedSet = array_fill_keys($tracked, true);
 $dirSet = ['' => true, '.' => true];
@@ -31,15 +49,58 @@ foreach ($tracked as $f) {
 // CRLF is normalized so a fence or Status line cannot hide behind a carriage return.
 $read = static fn (string $path): string => str_replace("\r\n", "\n", (string) file_get_contents($path));
 $lines = static fn (string $path): int => substr_count($read($path), "\n");
-// Fenced blocks (up to three leading spaces, any fence length, an unterminated fence runs to the end
-// of the file) and inline code are ignored. Indented code is deliberately NOT stripped: it cannot be
-// told from list continuation, and a false failure is louder than a false pass.
-// A backtick fence's info string cannot contain a backtick, so a line like "```code``` text" is
-// inline code, not a fence. If PCRE gives up, fail loudly instead of falling back to unstripped text.
+// Fenced blocks and inline code are ignored. Track quote and list containers so a fence inside
+// either is recognized without treating an arbitrary indented code block as a fence.
 $stripCode = static function (string $text): string {
     $fail = static fn (): never => throw new RuntimeException('docs-check: regex failure: ' . preg_last_error_msg());
-    $text = preg_replace('/^ {0,3}(`{3,}(?![^\n]*`)|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\z)/ms', '', $text) ?? $fail();
-    return preg_replace('/`[^`\n]*`/', '', $text) ?? $fail();
+    $out = [];
+    $fence = null;
+    $listIndent = [];
+    foreach (explode("\n", $text) as $line) {
+        $content = $line;
+        $quotes = 0;
+        while (preg_match('/^ {0,3}>[ \t]?/', $content, $quote) === 1) {
+            $content = substr($content, strlen($quote[0]));
+            $quotes++;
+        }
+        $indent = $listIndent[$quotes] ?? 0;
+        if ($indent > 0 && trim($content) !== '') {
+            if (strlen($content) - strlen(ltrim($content, ' ')) >= $indent) {
+                $content = substr($content, $indent);
+            } else {
+                $indent = $listIndent[$quotes] = 0;
+            }
+        }
+        while (preg_match('/^ {0,3}>[ \t]?/', $content, $quote) === 1) {
+            $content = substr($content, strlen($quote[0]));
+            $quotes++;
+        }
+        if ($fence !== null && ($quotes !== $fence['quotes'] || $indent < $fence['indent'])) {
+            $fence = null;
+        }
+        if ($fence !== null) {
+            $pattern = '/^ {0,3}' . preg_quote($fence['char'], '/') . '{' . $fence['length'] . ',}[ \t]*$/';
+            if (preg_match($pattern, $content) === 1) {
+                $fence = null;
+            }
+            $out[] = '';
+            continue;
+        }
+        if (preg_match('/^( {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)/', $content, $marker) === 1) {
+            $indent += strlen($marker[1]);
+            $listIndent[$quotes] = $indent;
+            $content = substr($content, strlen($marker[1]));
+        }
+        if (preg_match('/^ {0,3}(`{3,}|~{3,})(.*)$/', $content, $opening) === 1
+            && ($opening[1][0] !== '`' || !str_contains($opening[2], '`'))) {
+            $fence = ['char' => $opening[1][0], 'length' => strlen($opening[1]), 'quotes' => $quotes, 'indent' => $indent];
+            $out[] = '';
+            continue;
+        }
+        $out[] = $line;
+    }
+
+    return preg_replace('/`[^`\n]*`/', '', implode("\n", $out)) ?? $fail();
 };
 
 foreach ($tracked as $f) {
