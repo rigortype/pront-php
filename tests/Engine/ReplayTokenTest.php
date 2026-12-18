@@ -62,7 +62,8 @@ final class ReplayTokenTest extends TestCase
         yield 'negative slot' => [self::encode(['b' => [['Int', [-1, 0]]]] + $valid), 'a slot is not a non-negative int'];
         yield 'other version' => [self::encode(['v' => '9.9.9'] + $valid), 'made by Pront 9.9.9; this is Pront ' . Version::ID];
         yield 'other algorithm' => [self::encode(['a' => 'pront-0'] + $valid), 'uses algorithm pront-0; this Pront uses ' . Algorithm::ID];
-        yield 'previous algorithm' => [self::encode(['a' => 'pront-1'] + $valid), 'uses algorithm pront-1; this Pront uses pront-2'];
+        yield 'previous algorithm' => [self::encode(['a' => 'pront-2'] + $valid), 'uses algorithm pront-2; this Pront uses pront-3'];
+        yield 'earlier algorithm' => [self::encode(['a' => 'pront-1'] + $valid), 'uses algorithm pront-1; this Pront uses pront-3'];
     }
 
     #[DataProvider('invalid')]
