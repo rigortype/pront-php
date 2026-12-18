@@ -55,45 +55,80 @@ $stripCode = static function (string $text): string {
     $fail = static fn (): never => throw new RuntimeException('docs-check: regex failure: ' . preg_last_error_msg());
     $out = [];
     $fence = null;
-    $listIndent = [];
+    $listIndents = [];
     foreach (explode("\n", $text) as $line) {
+        if ($fence !== null) {
+            $inside = $line;
+            $inContainer = true;
+            for ($i = 0; $i < $fence['beforeQuotes']; $i++) {
+                if (preg_match('/^ {0,3}>[ \t]?/', $inside, $quote) !== 1) {
+                    $inContainer = false;
+                    break;
+                }
+                $inside = substr($inside, strlen($quote[0]));
+            }
+            if ($inContainer && $fence['indent'] > 0 && trim($inside) !== '') {
+                if (strlen($inside) - strlen(ltrim($inside, ' ')) < $fence['indent']) {
+                    $inContainer = false;
+                } else {
+                    $inside = substr($inside, $fence['indent']);
+                }
+            }
+            for ($i = $fence['beforeQuotes']; $inContainer && $i < $fence['quotes']; $i++) {
+                if (preg_match('/^ {0,3}>[ \t]?/', $inside, $quote) !== 1) {
+                    $inContainer = false;
+                    break;
+                }
+                $inside = substr($inside, strlen($quote[0]));
+            }
+            if ($inContainer) {
+                $pattern = '/^ {0,3}' . preg_quote($fence['char'], '/') . '{' . $fence['length'] . ',}[ \t]*$/';
+                if (preg_match($pattern, $inside) === 1) {
+                    $fence = null;
+                }
+                $out[] = '';
+                continue;
+            }
+            $fence = null;
+        }
         $content = $line;
         $quotes = 0;
         while (preg_match('/^ {0,3}>[ \t]?/', $content, $quote) === 1) {
             $content = substr($content, strlen($quote[0]));
             $quotes++;
         }
-        $indent = $listIndent[$quotes] ?? 0;
-        if ($indent > 0 && trim($content) !== '') {
-            if (strlen($content) - strlen(ltrim($content, ' ')) >= $indent) {
-                $content = substr($content, $indent);
-            } else {
-                $indent = $listIndent[$quotes] = 0;
+        $beforeQuotes = $quotes;
+        $stack = $listIndents[$quotes] ?? [];
+        if (trim($content) !== '') {
+            $spaces = strlen($content) - strlen(ltrim($content, ' '));
+            while ($stack !== [] && end($stack) > $spaces) {
+                array_pop($stack);
             }
         }
+        $listIndents[$quotes] = $stack;
+        $indent = $stack === [] ? 0 : end($stack);
+        $content = substr($content, $indent);
         while (preg_match('/^ {0,3}>[ \t]?/', $content, $quote) === 1) {
             $content = substr($content, strlen($quote[0]));
             $quotes++;
         }
-        if ($fence !== null && ($quotes !== $fence['quotes'] || $indent < $fence['indent'])) {
-            $fence = null;
-        }
-        if ($fence !== null) {
-            $pattern = '/^ {0,3}' . preg_quote($fence['char'], '/') . '{' . $fence['length'] . ',}[ \t]*$/';
-            if (preg_match($pattern, $content) === 1) {
-                $fence = null;
+        foreach (array_keys($listIndents) as $depth) {
+            if ($depth > $quotes) {
+                unset($listIndents[$depth]);
             }
-            $out[] = '';
-            continue;
         }
         if (preg_match('/^( {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)/', $content, $marker) === 1) {
             $indent += strlen($marker[1]);
-            $listIndent[$quotes] = $indent;
+            $listIndents[$quotes][] = $indent;
             $content = substr($content, strlen($marker[1]));
+            while (preg_match('/^ {0,3}>[ \t]?/', $content, $quote) === 1) {
+                $content = substr($content, strlen($quote[0]));
+                $quotes++;
+            }
         }
         if (preg_match('/^ {0,3}(`{3,}|~{3,})(.*)$/', $content, $opening) === 1
             && ($opening[1][0] !== '`' || !str_contains($opening[2], '`'))) {
-            $fence = ['char' => $opening[1][0], 'length' => strlen($opening[1]), 'quotes' => $quotes, 'indent' => $indent];
+            $fence = ['char' => $opening[1][0], 'length' => strlen($opening[1]), 'quotes' => $quotes, 'beforeQuotes' => $beforeQuotes, 'indent' => $indent];
             $out[] = '';
             continue;
         }
